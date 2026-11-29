@@ -35,81 +35,199 @@ bool _bluetooth_configuring = false;
 
 uint32_t comms_timer = 0;
 
-WiFiMulti multi;
+namespace {
+
+// Keep BLE active first so sensor advertisements arrive before WiFi is used.
+// Later, WiFi is only brought up for a short NTP window.
+constexpr uint32_t INITIAL_BLE_WINDOW_MS     = 30000UL;
+constexpr uint32_t BLE_SCAN_TOGGLE_MS        = 10000UL;
+constexpr uint32_t WIFI_CONNECT_TIMEOUT_MS   = 30000UL;
+constexpr uint32_t WIFI_SYNC_WINDOW_MS       = 10000UL;
+constexpr uint32_t WIFI_SYNC_TIMEOUT_MS      = 30000UL;
+constexpr uint32_t WIFI_RESYNC_INTERVAL_MS   = 6UL * 60UL * 60UL * 1000UL;
+constexpr uint32_t WIFI_RETRY_INTERVAL_MS    = 15UL * 60UL * 1000UL;
+
+enum class WirelessPhase { BLUETOOTH, WIFI_CONNECTING, WIFI_SYNCING };
+
+WirelessPhase _wireless_phase          = WirelessPhase::BLUETOOTH;
+bool          _wireless_initialized    = false;
+uint32_t      _next_wifi_attempt_at    = 0;
+uint32_t      _wireless_phase_started  = 0;
+uint32_t      _wifi_attempt_started_at = 0;
+uint8_t       _next_wifi_candidate     = 0;
+
+bool start_next_wifi_candidate() {
+  Config configuration = get_config();
+
+  while (_next_wifi_candidate < 2) {
+    const uint8_t candidate = _next_wifi_candidate++;
+    const network_section_entry_t& network =
+        candidate == 0 ? configuration.networks.primary
+                       : configuration.networks.secondary;
+    if (network.ssid.empty()) {
+      continue;
+    }
+
+    Serial.print(F("Connecting to WiFi network: "));
+    Serial.println(network.ssid.c_str());
+    const char* password =
+        (network.password.empty() ? nullptr : network.password.c_str());
+    WiFi.beginNoBlock(network.ssid.c_str(), password);
+    _wifi_attempt_started_at = millis();
+    _network_setup_running   = true;
+    _network_connected       = WiFi.connected();
+    return true;
+  }
+
+  _network_setup_running = false;
+  return false;
+}
+
+void begin_bluetooth_phase(uint32_t next_wifi_delay_ms) {
+  _wireless_phase       = WirelessPhase::BLUETOOTH;
+  _network_connected    = false;
+  _next_wifi_attempt_at = millis() + next_wifi_delay_ms;
+  ble_start_scanning();
+}
+
+void begin_wifi_sync_phase() {
+  _wireless_phase        = WirelessPhase::WIFI_SYNCING;
+  _network_connected     = true;
+  _network_setup_running = false;
+  Serial.println(F("WiFi connected; starting NTP sync window."));
+  begin_network_time_sync();
+  _wireless_phase_started = millis();
+}
+
+void finish_wifi_phase(bool time_sync_window_completed) {
+  disconnect_network();
+  Serial.println(F("WiFi window ended; resuming BLE sensor scanning."));
+  const uint32_t delay_ms = (time_sync_window_completed
+                                 ? WIFI_RESYNC_INTERVAL_MS
+                                 : WIFI_RETRY_INTERVAL_MS);
+  begin_bluetooth_phase(delay_ms);
+}
+
+void begin_wifi_phase() {
+  if (_bluetooth_scanning) {
+    ble_stop_scanning();
+  }
+
+  _wireless_phase         = WirelessPhase::WIFI_CONNECTING;
+  _wireless_phase_started = millis();
+  _next_wifi_candidate    = 0;
+  Serial.println(F("BLE paused; attempting WiFi for NTP."));
+  connect_network();
+
+  if (network_connected()) {
+    begin_wifi_sync_phase();
+  } else if (!_network_setup_running) {
+    Serial.println(F("No WiFi networks are configured."));
+    finish_wifi_phase(false);
+  }
+}
+
+}  // namespace
 
 /**
- * Controls the wireless hardware state according to the current state of the
- * system.
+ * Controls WiFi/BLE radio use as a cooperative state machine. BLE is started
+ * first, then paused while WiFi obtains NTP time, and restarted afterward.
  */
 void control_wireless() {
-  if (!_network_connected && !network_time_set()) {
-    Serial.println(F("No network connection, trying to connect."));
-    connect_network();
-  } else if (_network_connected && !network_time_set()) {
-    configure_network_time();
-  } else if (network_time_set() && _network_connected &&
-             !_bluetooth_configured) {
-    Serial.println(F("Disabling WiFi to configure Bluetooth..."));
-    disconnect_network();
-  } else if (!_network_connected && network_time_set() &&
-             !_bluetooth_configured) {
-    Serial.println(
-        F("Time is set and network disconnected, setting up Bluetooth..."));
+  if (!configured()) {
+    return;
+  }
+
+  if (!_bluetooth_configured) {
     configure_bluetooth();
+  }
+  if (!_bluetooth_configured) {
+    return;
+  }
+
+  if (!_wireless_initialized) {
+    _wireless_initialized = true;
+    Serial.println(F("Starting with BLE sensor scanning."));
+    begin_bluetooth_phase(INITIAL_BLE_WINDOW_MS);
+    return;
+  }
+
+  const uint32_t now = millis();
+  switch (_wireless_phase) {
+    case WirelessPhase::BLUETOOTH:
+      if (static_cast<int32_t>(now - _next_wifi_attempt_at) >= 0) {
+        begin_wifi_phase();
+      }
+      break;
+
+    case WirelessPhase::WIFI_CONNECTING:
+      _network_connected = WiFi.connected();
+      if (_network_connected) {
+        begin_wifi_sync_phase();
+      } else if (!_network_setup_running ||
+                 (now - _wifi_attempt_started_at >=
+                  WIFI_CONNECT_TIMEOUT_MS)) {
+        Serial.println(F("WiFi connection attempt timed out."));
+        disconnect_network();
+        if (!start_next_wifi_candidate()) {
+          Serial.println(F("All configured WiFi networks failed."));
+          finish_wifi_phase(false);
+        }
+      }
+      break;
+
+    case WirelessPhase::WIFI_SYNCING:
+      _network_connected = WiFi.connected();
+      if (!_network_connected) {
+        Serial.println(F("WiFi disconnected during NTP window."));
+        disconnect_network();
+        if (start_next_wifi_candidate()) {
+          _wireless_phase = WirelessPhase::WIFI_CONNECTING;
+        } else {
+          finish_wifi_phase(false);
+        }
+        break;
+      }
+
+      configure_network_time();
+      if ((network_time_set() &&
+           (now - _wireless_phase_started >= WIFI_SYNC_WINDOW_MS)) ||
+          (now - _wireless_phase_started >= WIFI_SYNC_TIMEOUT_MS)) {
+        finish_wifi_phase(network_time_set());
+      }
+      break;
   }
 }
 
 //// WiFi section
 
 /**
- * Connects to WiFi.
+ * Starts a non-blocking connection attempt to the configured WiFi networks.
  */
 void connect_network() {
   if (!configured() || _network_setup_running || WiFi.connected()) {
     return;
   }
 
-  _network_setup_running = true;
-  Config configuration   = get_config();
-
+  Config configuration = get_config();
+  _wifi_ap_configured = !configuration.networks.primary.ssid.empty() ||
+                        !configuration.networks.secondary.ssid.empty();
+  _network_connected  = false;
+  _next_wifi_candidate = 0;
   WiFi.setHostname("envmon");
-
-  if (!_wifi_ap_configured) {
-    if (configuration.networks.secondary.ssid.length() > 0) {
-      Serial.print("Adding network: ");
-      Serial.println(configuration.networks.secondary.ssid.c_str());
-      if (multi.addAP(configuration.networks.secondary.ssid.c_str(),
-                      configuration.networks.secondary.password.c_str())) {
-        _wifi_ap_configured = true;
-      } else {
-        _wifi_ap_configured = false;
-      }
-    }
-    if (configuration.networks.primary.ssid.length() > 0) {
-      Serial.print("Adding network: ");
-      Serial.println(configuration.networks.primary.ssid.c_str());
-      if (multi.addAP(configuration.networks.primary.ssid.c_str(),
-                      configuration.networks.primary.password.c_str())) {
-        _wifi_ap_configured = true;
-      } else {
-        _wifi_ap_configured = false;
-      }
-    }
+  if (_wifi_ap_configured) {
+    start_next_wifi_candidate();
   }
-
-  _network_connected     = (multi.run() == WL_CONNECTED);
-  _network_setup_running = false;
 }
 
 /**
- * Disconnects from WiFi.
+ * Disconnects from WiFi without powering down the CYW43 radio; powering it off
+ * also disables Bluetooth on Pico W.
  */
 void disconnect_network() {
-  if (!_network_setup_running && _network_connected) {
-    if (WiFi.disconnect(true) == WL_DISCONNECTED) {
-      _network_connected = false;
-    }
-  }
+  WiFi.disconnect();
+  _network_connected     = false;
+  _network_setup_running = false;
 }
 
 /**
@@ -156,7 +274,8 @@ bool wifi_ap_configured() {
 }
 
 bool network_connected() {
-  return (_network_connected && WiFi.connected());
+  _network_connected = WiFi.connected();
+  return _network_connected;
 }
 
 bool network_disconnected() {
@@ -202,14 +321,17 @@ void print_bluetooth_status() {
  * Control the Bluetooth scanning state.
  */
 void control_bluetooth_scanning() {
-  if (!_network_connected && _bluetooth_configured) {
-    // Scan for 10 seconds then sleep for 10 seconds
-    if ((millis() - comms_timer) >= 10000) {
-      if (_bluetooth_scanning) {
-        ble_stop_scanning();
-      } else {
-        ble_start_scanning();
-      }
+  if ((_wireless_phase != WirelessPhase::BLUETOOTH) ||
+      !_bluetooth_configured) {
+    return;
+  }
+
+  // Scan for ten seconds, then pause for ten seconds to save power.
+  if ((millis() - comms_timer) >= BLE_SCAN_TOGGLE_MS) {
+    if (_bluetooth_scanning) {
+      ble_stop_scanning();
+    } else {
+      ble_start_scanning();
     }
   }
 }
@@ -237,8 +359,11 @@ void ble_stop_scanning() {
  * discovered during BLE device scan.
  */
 void advertisementCallback(BLEAdvertisement* adv) {
-  char adv_addr[strlen(adv->getBdAddr()->getAddressString())];
-  strcpy(adv_addr, adv->getBdAddr()->getAddressString());
+  // A Bluetooth address is 17 printable characters plus the trailing NUL.
+  // Copy it into a fixed-size buffer; the old VLA was one byte too short.
+  char adv_addr[18];
+  snprintf(adv_addr, sizeof(adv_addr), "%s",
+           adv->getBdAddr()->getAddressString());
   if (adv->isIBeacon()) {
     Serial.print("iBeacon found ");
     Serial.print(adv->getBdAddr()->getAddressString());
@@ -267,8 +392,9 @@ void advertisementCallback(BLEAdvertisement* adv) {
           time_t       now   = time(nullptr);
           ruuvi_data_t rdata = make_ruuvi_data(data);
           store_ruuvi_reading(i, rdata);
-          if ((ruuvi_reading_times()[i] == 0) ||
-              difftime(now, ruuvi_reading_times()[i]) >= 360.0f) {
+          if (network_time_set() &&
+              ((ruuvi_reading_times()[i] == 0) ||
+               difftime(now, ruuvi_reading_times()[i]) >= 360.0f)) {
             Serial.println(
                 F("Six minutes since last logged reading, saving..."));
             store_ruuvi_reading_time(i, now);

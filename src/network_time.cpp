@@ -18,6 +18,7 @@
 #include "common.h"
 #include "configuration.h"
 #include "configuration_types.h"
+#include "system.h"
 #include "wireless.h"
 
 const char* weekdays[7] PROGMEM = {"Söndag", "Måndag", "Tisdag", "Onsdag", "Torsdag", "Fredag", "Lördag"};
@@ -30,48 +31,50 @@ time_t _sunset_configured_time = 0;
 SunSet _sun;
 
 /**
- * Configure the local clock using NTP from the network.
- *
- * \todo Show some of these Serial.print's on the OLED instead.
+ * Start a network-time synchronization attempt after WiFi has connected.
  */
-void configure_network_time() {
+void begin_network_time_sync() {
   if (!network_connected()) {
     return;
   }
 
-  if (!NTP.running()) {
-    Serial.println(F("Setting up NTP..."));
-    NTP.begin(NTP_SERVER1, NTP_SERVER2);
-  } else {
-    Serial.println(F("NTP configured. Waiting for time from network."));
+  Serial.println(F("Starting NTP client..."));
+  // NTP.begin() resolves its hostnames synchronously. Give the watchdog a full
+  // timeout before that DNS lookup, which can take several seconds on failure.
+  if (watchdog_running()) {
+    rp2040.wdt_reset();
+  }
+  NTP.begin(NTP_SERVER1, NTP_SERVER2, NTP_TIMEOUT);
+}
+
+/**
+ * Apply the local timezone once NTP has set a plausible system time. NTP runs
+ * asynchronously; avoid NTP.waitSet() here because it can block the main loop
+ * for up to ten seconds.
+ */
+void configure_network_time() {
+  if (!network_connected() || _network_time_set) {
+    return;
   }
 
-  if (NTP.running()) {
-    if (NTP.waitSet()) {
-      Serial.println(F("Processing NTP response..."));
-      _network_time_received = true;
-    } else {
-      Serial.println(F("Timeout waiting for network time, will wait for response."));
-      _network_time_received = false;
-    }
-    time_t now = time(nullptr);
-    if (now > 57600) {
-      Serial.println(F("NTP time response from network, processing."));
-      const char* tz = lookup_posix_timezone_tz(get_config().timezone.c_str());
-      Serial.print(F("Setting up timezone: "));
-      Serial.println(tz);
-      setenv("TZ", tz, 1);
-      tzset();
-
-      Serial.print(F("Time set from network: "));
-      Serial.print(asctime(localtime(&now)));
-      configure_sunset();
-      _network_time_set = true;
-    } else {
-      Serial.println(F("No good time from network yet, will try again."));
-      _network_time_set = false;
-    }
+  time_t now = time(nullptr);
+  // Match the validity threshold used by the Arduino-Pico NTP waitSet helper.
+  if (now < 10000000) {
+    return;
   }
+
+  Serial.println(F("NTP time received; configuring local timezone."));
+  const char* tz = lookup_posix_timezone_tz(get_config().timezone.c_str());
+  Serial.print(F("Setting up timezone: "));
+  Serial.println(tz);
+  setenv("TZ", tz, 1);
+  tzset();
+
+  Serial.print(F("Time set from network: "));
+  Serial.print(asctime(localtime(&now)));
+  configure_sunset();
+  _network_time_received = true;
+  _network_time_set      = true;
 }
 
 /**

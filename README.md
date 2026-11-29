@@ -13,6 +13,12 @@ I'm using the [PlatformIO] tools to maintain and build the source code for this 
 
 Can't say what made it work using PlatformIO instead but I got used to it rather quickly and now feel like I get better control over libraries and build toolchain using it.
 
+## Pico W wireless scheduling
+
+The main loop time-slices BLE and WiFi instead of trying to scan for sensors while doing an NTP sync. It starts with BLE so Ruuvi readings can arrive first, pauses scanning for a non-blocking WiFi connection and NTP window, then disconnects WiFi and resumes BLE. After the clock is valid, a connected WiFi/NTP window is followed by six hours of BLE scanning; connection failures or an unset clock retry after fifteen minutes. The initial BLE-first window is 30 seconds, and BLE scans in 10-second on/off intervals.
+
+These timing values live at the top of [`src/wireless.cpp`](src/wireless.cpp). The WiFi connection attempt uses `WiFi.beginNoBlock()` so a slow or missing access point does not stall the main loop. WiFi is disconnected without powering down the CYW43 chip; avoid replacing this with `WiFi.powerOff()`, which also disables Bluetooth on Pico W.
+
 ## The included 7-segment font
 
 There is a custom 7-segment looking font included in this package, it was made by me in Fony and only contains the necessary symbols for displaying a string such as "20.0°C" or "28.3%" in something looking like a 7 segment display.
