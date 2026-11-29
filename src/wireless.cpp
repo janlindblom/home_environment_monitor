@@ -44,19 +44,19 @@ WiFiMulti multi;
  * system.
  */
 void control_wireless() {
-  if (!_network_connected && !network_time_set()) {
+  // network_time_ready() is true once the clock is set or once waiting for NTP
+  // was given up, so an unreachable NTP server cannot keep the device stuck in
+  // the WiFi phase forever.
+  if (!_network_connected && !network_time_ready()) {
     Serial.println(F("No network connection, trying to connect."));
     connect_network();
-  } else if (_network_connected && !network_time_set()) {
+  } else if (_network_connected && !network_time_ready()) {
     configure_network_time();
-  } else if (network_time_set() && _network_connected &&
-             !_bluetooth_configured) {
+  } else if (network_time_ready() && _network_connected && !_bluetooth_configured) {
     Serial.println(F("Disabling WiFi to configure Bluetooth..."));
     disconnect_network();
-  } else if (!_network_connected && network_time_set() &&
-             !_bluetooth_configured) {
-    Serial.println(
-        F("Time is set and network disconnected, setting up Bluetooth..."));
+  } else if (!_network_connected && network_time_ready() && !_bluetooth_configured) {
+    Serial.println(F("Time is set and network disconnected, setting up Bluetooth..."));
     configure_bluetooth();
   }
 }

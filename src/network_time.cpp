@@ -24,8 +24,26 @@
 const char* weekdays[7] PROGMEM = {"Söndag", "Måndag", "Tisdag", "Onsdag", "Torsdag", "Fredag", "Lördag"};
 const char* months[12] PROGMEM  = {"jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"};
 
-bool _network_time_set      = false;
-bool _network_time_received = false;
+// A real date is far above this while seconds-since-boot cannot reach it; until
+// time() reports more, the clock has not been set by the network (same test
+// arduino-pico's NTP::waitSet() uses).
+static const time_t TIME_IS_SET_AFTER = 10000000;
+
+// lwIP does not retry a lost NTP request until its (one hour) update delay, so
+// restart the client this often while the clock is unset.
+static const uint32_t NTP_RETRY_INTERVAL_MS = 60000;
+
+// Give up on network time after this long, so that an unreachable NTP server
+// (UDP blocked, captive portal) still leaves a working BLE monitor, only
+// without a clock.
+static const uint32_t NTP_GIVE_UP_AFTER_MS = 300000;
+
+bool     _network_time_set       = false;
+bool     _network_time_received  = false;
+bool     _network_time_abandoned = false;
+bool     _ntp_started            = false;
+uint32_t _ntp_started_ms         = 0;
+uint32_t _ntp_last_start_ms      = 0;
 
 time_t _sunset_configured_time = 0;
 SunSet _sun;
@@ -33,45 +51,61 @@ SunSet _sun;
 /**
  * Configure the local clock using NTP from the network.
  *
+ * Non-blocking: SNTP sets the clock from the network stack on its own, so this
+ * only starts the client, checks whether the clock has jumped to a real date
+ * and then applies the timezone. Called repeatedly from the main loop until
+ * the clock is set or we give up on it.
+ *
  * \todo Show some of these Serial.print's on the OLED instead.
  */
 void configure_network_time() {
-  if (!network_connected()) {
+  if (!network_connected() || network_time_ready()) {
     return;
   }
 
-  if (!NTP.running()) {
+  uint32_t now_ms = millis();
+  if (!_ntp_started) {
     Serial.println(F("Setting up NTP..."));
+    _ntp_started       = true;
+    _ntp_started_ms    = now_ms;
+    _ntp_last_start_ms = now_ms;
     NTP.begin(NTP_SERVER1, NTP_SERVER2);
-  } else {
-    Serial.println(F("NTP configured. Waiting for time from network."));
   }
 
-  if (NTP.running()) {
-    if (NTP.waitSet()) {
-      Serial.println(F("Processing NTP response..."));
-      _network_time_received = true;
-    } else {
-      Serial.println(F("Timeout waiting for network time, will wait for response."));
-      _network_time_received = false;
+  time_t now = time(nullptr);
+  if (now >= TIME_IS_SET_AFTER) {
+    Serial.println(F("NTP time response from network, processing."));
+    const Config& configuration = get_config();
+    const char*   tz            = lookup_posix_timezone_tz(configuration.timezone.c_str());
+    if (tz == nullptr) {
+      Serial.print(F("Unknown timezone '"));
+      Serial.print(configuration.timezone.c_str());
+      Serial.println(F("' in config.json, using UTC."));
+      tz = "UTC0";
     }
-    time_t now = time(nullptr);
-    if (now > 57600) {
-      Serial.println(F("NTP time response from network, processing."));
-      const char* tz = lookup_posix_timezone_tz(get_config().timezone.c_str());
-      Serial.print(F("Setting up timezone: "));
-      Serial.println(tz);
-      setenv("TZ", tz, 1);
-      tzset();
+    Serial.print(F("Setting up timezone: "));
+    Serial.println(tz);
+    setenv("TZ", tz, 1);
+    tzset();
 
-      Serial.print(F("Time set from network: "));
-      Serial.print(asctime(localtime(&now)));
-      configure_sunset();
-      _network_time_set = true;
-    } else {
-      Serial.println(F("No good time from network yet, will try again."));
-      _network_time_set = false;
-    }
+    Serial.print(F("Time set from network: "));
+    Serial.print(asctime(localtime(&now)));
+    configure_sunset();
+    _network_time_set      = true;
+    _network_time_received = true;
+    return;
+  }
+
+  if ((now_ms - _ntp_started_ms) >= NTP_GIVE_UP_AFTER_MS) {
+    Serial.println(F("No reply from the NTP servers, continuing without network time."));
+    _network_time_abandoned = true;
+    return;
+  }
+
+  if ((now_ms - _ntp_last_start_ms) >= NTP_RETRY_INTERVAL_MS) {
+    Serial.println(F("No network time yet, restarting the NTP client..."));
+    _ntp_last_start_ms = now_ms;
+    NTP.begin(NTP_SERVER1, NTP_SERVER2);
   }
 }
 
@@ -158,7 +192,7 @@ void configure_sunset() {
   gmtime_r(&_sunset_configured_time, &last_configured);
   // Re-run whenever the date has moved on (any of year, month or day differs),
   // not only when all three differ, which happens just once a year.
-  if ((_sunset_configured_time < 57600) ||
+  if ((_sunset_configured_time < TIME_IS_SET_AFTER) ||
       ((last_configured.tm_year != gmt.tm_year) || (last_configured.tm_mon != gmt.tm_mon) ||
        (last_configured.tm_mday != gmt.tm_mday))) {
     Serial.print(F("SunSet Library setting current date:"));
@@ -185,4 +219,8 @@ bool network_time_set() {
 
 bool network_time_received() {
   return _network_time_received;
+}
+
+bool network_time_ready() {
+  return _network_time_set || _network_time_abandoned;
 }

@@ -15,11 +15,11 @@
 #ifndef NTP_SERVER2
 #  define NTP_SERVER2 "1.fi.pool.ntp.org"
 #endif
-#define NTP_TIMEOUT 3600
-
 void   configure_network_time();
 bool   network_time_set();
 bool   network_time_received();
+// True once the clock is set from the network, or once waiting for it was given up.
+bool    network_time_ready();
 void   print_time();
 void   configure_sunset();
 SunSet& sun();

@@ -224,7 +224,7 @@ void print_forecast_icon() {
 
   u8g2.setFont(u8g2_font_waffle_t_all);
   u8g2.drawGlyph(u8g2.getDisplayWidth() - (2 * u8g2.getMaxCharWidth()) - 1, u8g2.getDisplayHeight() - 1,
-                 forecast_icon(forecast.forecast, day()));
+                 forecast_icon(forecast.forecast, network_time_set() ? day() : true));
 }
 
 /**
