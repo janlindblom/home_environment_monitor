@@ -47,14 +47,11 @@ void control_wireless() {
     connect_network();
   } else if (_network_connected && !network_time_set()) {
     configure_network_time();
-  } else if (network_time_set() && _network_connected &&
-             !_bluetooth_configured) {
-    Serial.println(F("Disabling WiFi to configure Bluetooth..."));
-    disconnect_network();
-  } else if (!_network_connected && network_time_set() &&
-             !_bluetooth_configured) {
-    Serial.println(
-        F("Time is set and network disconnected, setting up Bluetooth..."));
+  } else if (network_time_set() && !_bluetooth_configured) {
+    // WiFi is connected and time is set, it is now safe to bring up
+    // Bluetooth. The CYW43 radio is shared between WiFi and Bluetooth, so
+    // WiFi is brought up first and left connected while BTstack is set up.
+    Serial.println(F("Time is set, configuring Bluetooth..."));
     configure_bluetooth();
   }
 }
@@ -102,11 +99,12 @@ void connect_network() {
 }
 
 /**
- * Disconnects from WiFi.
+ * Disconnects from WiFi, keeping the radio powered so Bluetooth keeps
+ * working. Powering the CYW43 off would kill the Bluetooth stack.
  */
 void disconnect_network() {
   if (!_network_setup_running && _network_connected) {
-    if (WiFi.disconnect(true) == WL_DISCONNECTED) {
+    if (WiFi.disconnect(false) == WL_DISCONNECTED) {
       _network_connected = false;
     }
   }
@@ -190,7 +188,7 @@ void configure_bluetooth() {
  * Show Bluetooth status on the OLED.
  */
 void print_bluetooth_status() {
-  if (_bluetooth_scanning && !_network_connected) {
+  if (_bluetooth_scanning) {
     U8G2 u8g2 = get_display();
     u8g2.setFont(u8g2_font_siji_t_6x10);
     u8g2.drawGlyph(u8g2.getDisplayWidth() - u8g2.getMaxCharWidth() - 1,
@@ -202,7 +200,7 @@ void print_bluetooth_status() {
  * Control the Bluetooth scanning state.
  */
 void control_bluetooth_scanning() {
-  if (!_network_connected && _bluetooth_configured) {
+  if (_bluetooth_configured) {
     // Scan for 10 seconds then sleep for 10 seconds
     if ((millis() - comms_timer) >= 10000) {
       if (_bluetooth_scanning) {
