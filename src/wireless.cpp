@@ -275,12 +275,14 @@ void advertisementCallback(BLEAdvertisement* adv) {
                                   (data[5] == 0x99) && (data[6] == 0x04))) {
           time_t       now   = time(nullptr);
           ruuvi_data_t rdata = make_ruuvi_data(data);
+          // Remember when the sensor was last heard from (used to leave silent
+          // sensors out of the averages), but only log and run the forecast at
+          // most every six minutes per sensor.
+          bool log_reading = (ruuvi_reading_times()[i] == 0) || (difftime(now, ruuvi_reading_times()[i]) >= 360.0f);
           store_ruuvi_reading(i, rdata);
-          if ((ruuvi_reading_times()[i] == 0) ||
-              difftime(now, ruuvi_reading_times()[i]) >= 360.0f) {
-            Serial.println(
-                F("Six minutes since last logged reading, saving..."));
-            store_ruuvi_reading_time(i, now);
+          store_ruuvi_reading_time(i, now);
+          if (log_reading) {
+            Serial.println(F("Saving reading..."));
             Serial.print(F("Logging Ruuvi device: "));
             Serial.println(configuration.ruuvi.devices[i].name.c_str());
             Serial.print(F("Current pressure trend: "));

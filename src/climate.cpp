@@ -31,6 +31,16 @@ static time_t       last_pressure          = 0;
 uint32_t            _average_pressure      = 0;
 float               _average_temperature   = 0;
 
+// A sensor only counts towards the averages while it keeps reporting; one that
+// has never been heard from, or has gone quiet, would otherwise be averaged in
+// as 0 °C / 0 % / 0 Pa and drag the displayed values down.
+static const double SENSOR_SILENT_AFTER_SECONDS = 900.0; // 15 minutes
+
+static bool sensor_is_live(size_t i, time_t now) {
+  // RAWv2 pressures are 50000 Pa and up, so 0 means "no reading yet".
+  return ruuvi_readings()[i].pressure > 0 && difftime(now, ruuvi_reading_times()[i]) < SENSOR_SILENT_AFTER_SECONDS;
+}
+
 /**
  * Append a pressure sample (mbar), dropping the oldest one to make room.
  */
@@ -49,7 +59,8 @@ void process_pressure() {
     return;
   }
   const Config& configuration = get_config();
-  double        timediff      = difftime(time(nullptr), last_pressure);
+  time_t        now           = time(nullptr);
+  double        timediff      = difftime(now, last_pressure);
 
   if (timediff >= PRESSURE_SAMPLE_INTERVAL) {
     const std::vector<uint8_t>&      outdoor_sensors    = ruuvi_outdoor_sensor();
@@ -60,7 +71,7 @@ void process_pressure() {
     // every sub-zero reading into 0 (the conversion is undefined behaviour).
     float temperature_sum = 0.0f;
     for (uint8_t i = 0; i < configuration.ruuvi.count; i++) {
-      if (outdoor_sensors[i]) {
+      if (outdoor_sensors[i] && sensor_is_live(i, now)) {
         pressure_sum += readings[i].pressure;
         temperature_sum += readings[i].temperature;
         number_of_readings++;
@@ -121,11 +132,15 @@ void print_climate() {
   uint8_t yoffset = 1;
   u8g2.setFont(u8g2_font_helvR08_tf);
   yoffset += u8g2.getMaxCharHeight();
+  time_t  now                    = time(nullptr);
   float   temperature_readings[] = {0.0, 0.0};
   float   humidity_readings[]    = {0.0, 0.0};
   uint8_t number_of_readings[]   = {0, 0};
 
   for (uint8_t i = 0; i < configuration.ruuvi.devices.size(); i++) {
+    if (!sensor_is_live(i, now)) {
+      continue;
+    }
     if (outdoor_sensors[i]) {
       temperature_readings[1] += readings[i].temperature;
       humidity_readings[1] += readings[i].humidity;
@@ -146,14 +161,16 @@ void print_climate() {
     char    temperature_string[12];
     char    humidity_string[8];
     uint8_t xoffset = 0;
-    float   average_temperature =
-        temperature_readings[i] /
-        ((number_of_readings[i] > 0 ? number_of_readings[i] : 1) * 1.0f);
-    float average_humidity =
-        humidity_readings[i] /
-        ((number_of_readings[i] > 0 ? number_of_readings[i] : 1) * 1.0f);
-    snprintf(temperature_string, sizeof(temperature_string), "%2.1f°C", average_temperature);
-    snprintf(humidity_string, sizeof(humidity_string), "%3d%c", int(average_humidity), '%');
+    if (number_of_readings[i] > 0) {
+      float average_temperature = temperature_readings[i] / number_of_readings[i];
+      float average_humidity    = humidity_readings[i] / number_of_readings[i];
+      snprintf(temperature_string, sizeof(temperature_string), "%2.1f°C", average_temperature);
+      snprintf(humidity_string, sizeof(humidity_string), "%3d%c", int(average_humidity), '%');
+    } else {
+      // No live sensor in this group. The 7-segment font has '-' but no letters.
+      snprintf(temperature_string, sizeof(temperature_string), "--.-°C");
+      snprintf(humidity_string, sizeof(humidity_string), "--%%");
+    }
 
     u8g2.setFont((i == 0 ? u8g2_font_open_iconic_embedded_2x_t
                          : u8g2_font_open_iconic_thing_2x_t));
