@@ -237,8 +237,12 @@ void ble_stop_scanning() {
  * discovered during BLE device scan.
  */
 void advertisementCallback(BLEAdvertisement* adv) {
-  char adv_addr[strlen(adv->getBdAddr()->getAddressString())];
-  strcpy(adv_addr, adv->getBdAddr()->getAddressString());
+  // BD_ADDR::getAddressString() hands back a pointer into a shared static buffer
+  // (BTstack's bd_addr_to_str), so the sender address has to be copied before it
+  // is compared with the configured addresses further down. A BD_ADDR string is
+  // always 17 characters ("XX:XX:XX:XX:XX:XX"), so a fixed buffer is enough.
+  char adv_addr[18];
+  snprintf(adv_addr, sizeof(adv_addr), "%s", adv->getBdAddr()->getAddressString());
   if (adv->isIBeacon()) {
     Serial.print("iBeacon found ");
     Serial.print(adv->getBdAddr()->getAddressString());
