@@ -136,8 +136,10 @@ void configure_sunset() {
   struct tm     last_configured;
   gmtime_r(&now, &gmt);
   gmtime_r(&_sunset_configured_time, &last_configured);
+  // Re-run whenever the date has moved on (any of year, month or day differs),
+  // not only when all three differ, which happens just once a year.
   if ((_sunset_configured_time < 57600) ||
-      ((last_configured.tm_year != gmt.tm_year) && (last_configured.tm_mon != gmt.tm_mon) &&
+      ((last_configured.tm_year != gmt.tm_year) || (last_configured.tm_mon != gmt.tm_mon) ||
        (last_configured.tm_mday != gmt.tm_mday))) {
     Serial.print(F("SunSet Library setting current date:"));
     Serial.printf("%d, %d, %d\n", gmt.tm_year + 1900, gmt.tm_mon + 1, gmt.tm_mday);
