@@ -17,6 +17,7 @@
 #endif
 #define NTP_TIMEOUT 3600
 
+void   begin_network_time_sync();
 void   configure_network_time();
 bool   network_time_set();
 bool   network_time_received();

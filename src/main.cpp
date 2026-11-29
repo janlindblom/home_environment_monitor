@@ -88,9 +88,8 @@ void setup() {
   u8g2.clearBuffer();
   u8g2.sendBuffer();
 
-  Serial.println(F("Connecting to WiFi..."));
-  connect_network();
-  Serial.println(F("WiFi connection configured."));
+  // Wireless radio use is sequenced from loop(): collect BLE sensor readings
+  // first, then connect briefly to WiFi for NTP and return to BLE scanning.
   // pir_init();
 }
 
