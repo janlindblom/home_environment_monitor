@@ -19,26 +19,29 @@
 #include "ruuvi.h"
 #include "ruuvi_types.h"
 
-float    pressure_trend_data[2] = {0.0f, 0.0f};
-int32_t  _pressure_trend        = 0;
-time_t   last_pressure          = 0;
-uint32_t _average_pressure      = 0;
-float    _average_temperature   = 0;
-float    pressure_readings[18];
+// Pressure history behind the forecast trend: one sample every
+// PRESSURE_SAMPLE_INTERVAL seconds, PRESSURE_SAMPLES deep, i.e. the last three
+// hours. The Zambretti trend thresholds describe a three hour change, so no
+// trend is reported until the buffer has filled.
+static const size_t PRESSURE_SAMPLES         = 18;
+static const double PRESSURE_SAMPLE_INTERVAL = 600.0;
+static float        pressure_readings[PRESSURE_SAMPLES];
+static size_t       pressure_reading_count = 0;
+static time_t       last_pressure          = 0;
+uint32_t            _average_pressure      = 0;
+float               _average_temperature   = 0;
 
-float _average_temperatures[2] = {0.0f, 0.0f};
-
-void log_pressure_reading(float new_last_element) {
-  for (uint8_t i = 0; i < sizeof(pressure_readings) / sizeof(float) - 1; i++) {
+/**
+ * Append a pressure sample (mbar), dropping the oldest one to make room.
+ */
+static void log_pressure_reading(float new_last_element) {
+  for (size_t i = 0; i < PRESSURE_SAMPLES - 1; i++) {
     pressure_readings[i] = pressure_readings[i + 1];
   }
-  pressure_readings[sizeof(pressure_readings) / sizeof(float) - 1] =
-      new_last_element;
-}
-
-float get_pressure_trend() {
-  return (pressure_readings[sizeof(pressure_readings) / sizeof(float) - 1] -
-          pressure_readings[0]);
+  pressure_readings[PRESSURE_SAMPLES - 1] = new_last_element;
+  if (pressure_reading_count < PRESSURE_SAMPLES) {
+    pressure_reading_count++;
+  }
 }
 
 void process_pressure() {
@@ -46,11 +49,9 @@ void process_pressure() {
     return;
   }
   const Config& configuration = get_config();
-  float         timediff      = difftime(time(nullptr), last_pressure);
+  double        timediff      = difftime(time(nullptr), last_pressure);
 
-  if ((timediff >= 10800.0f) ||
-      ((timediff >= 60.0f) &&
-       ((pressure_trend_data[0] == 0.0) || (pressure_trend_data[1] == 0.0)))) {
+  if (timediff >= PRESSURE_SAMPLE_INTERVAL) {
     const std::vector<uint8_t>&      outdoor_sensors    = ruuvi_outdoor_sensor();
     const std::vector<ruuvi_data_t>& readings           = ruuvi_readings();
     uint8_t                          number_of_readings = 0;
@@ -69,16 +70,17 @@ void process_pressure() {
         pressure_sum / (number_of_readings >= 1 ? number_of_readings : 1);
     _average_temperature = temperature_sum / (number_of_readings >= 1 ? number_of_readings : 1);
     if (_average_pressure > 0) {
-      pressure_trend_data[0] = pressure_trend_data[1];
-      float slp              = pressure_to_slp(pa_to_mb(_average_pressure),
-                                               configuration.location.elevation,
-                                               _average_temperature);
-      pressure_trend_data[1] = pa_to_mb(_average_pressure);
+      float mb  = pa_to_mb(_average_pressure);
+      float slp = pressure_to_slp(mb, configuration.location.elevation, _average_temperature);
 
-      Serial.print(F("Oldest pressure data: "));
-      Serial.println(pressure_trend_data[0]);
+      log_pressure_reading(mb);
+
       Serial.print(F("Newest pressure data: "));
-      Serial.println(pressure_trend_data[1]);
+      Serial.println(mb);
+      if (pressure_reading_count >= PRESSURE_SAMPLES) {
+        Serial.print(F("Oldest pressure data: "));
+        Serial.println(pressure_readings[0]);
+      }
       Serial.print(F("SLP: "));
       Serial.println(slp);
       last_pressure = time(nullptr);
@@ -94,10 +96,15 @@ float average_temperature() {
   return _average_temperature;
 }
 
+/**
+ * Pressure change (mbar) over the last three hours, or 0.0 (steady) while
+ * there is not enough history yet.
+ */
 float pressure_trend() {
-  return ((pressure_trend_data[0] == 0.0) || (pressure_trend_data[1] == 0.0)
-              ? 0.0
-              : pressure_trend_data[1] - pressure_trend_data[0]);
+  if (pressure_reading_count < PRESSURE_SAMPLES) {
+    return 0.0;
+  }
+  return pressure_readings[PRESSURE_SAMPLES - 1] - pressure_readings[0];
 }
 
 void log_current_temperature(float temperature, bool location_outdoor = false) {
