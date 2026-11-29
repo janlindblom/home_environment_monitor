@@ -34,10 +34,13 @@
 
 uint32_t display_timer = 0;
 
+// While no usable config.json has been loaded, look for one again this often
+// instead of on every loop iteration.
+static const uint32_t CONFIG_RETRY_INTERVAL = 10000;
+static uint32_t       config_retry_timer    = 0;
+
 U8G2_SH1107_64X128_F_HW_I2C u8g2(U8G2_R3);
 // U8G2_SSD1327_WS_128X128_F_HW_I2C u8g2(U8G2_R3);
-
-Config config;
 
 bool _filesystem_safe = true;
 
@@ -68,7 +71,6 @@ void setup() {
   }
   delay(10000);
   load_config_file();
-  config = get_config();
   setup_ruuvi_devices();
 
   u8g2.setI2CAddress(I2C_ADDRESS << 1);
@@ -124,7 +126,13 @@ void loop() {
     print_wifi_status();
     print_time();
   } else {
-    load_config_file();
+    // Say why the display is otherwise blank, and re-read the file at a sane pace.
+    u8g2.drawStr(0, u8g2.getMaxCharHeight(), "No valid config.json");
+    u8g2.drawStr(0, 2 * u8g2.getMaxCharHeight() + 2, "pio run -t uploadfs");
+    if ((millis() - config_retry_timer) >= CONFIG_RETRY_INTERVAL) {
+      config_retry_timer = millis();
+      load_config_file();
+    }
   }
 
   if (configured() && bluetooth_configured()) {

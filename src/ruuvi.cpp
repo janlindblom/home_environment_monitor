@@ -27,6 +27,12 @@ void setup_ruuvi_devices() {
   const Config& configuration = get_config();
   _ruuvi_devices_configured   = false;
   if (configured()) {
+    // Start from empty lists so that calling this again never duplicates devices.
+    _ruuvi_devices.clear();
+    _ruuvi_outdoor_sensor.clear();
+    _ruuvi_readings.clear();
+    _ruuvi_reading_time.clear();
+
     size_t devices = configuration.ruuvi.devices.size();
 
     for (size_t i = 0; i < devices; i++) {
