@@ -69,7 +69,12 @@ void setup() {
   if (!Serial) {
     Serial.begin(115200);
   }
-  delay(10000);
+  // Wait up to 10 seconds for a serial monitor to attach so early log output is
+  // not lost, but carry on immediately once one is connected.
+  uint32_t serial_wait_start = millis();
+  while (!Serial && (millis() - serial_wait_start) < 10000) {
+    delay(10);
+  }
   load_config_file();
   setup_ruuvi_devices();
 
