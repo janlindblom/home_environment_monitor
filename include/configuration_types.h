@@ -25,7 +25,6 @@ typedef struct network_section {
 typedef struct location_section {
   float longitude; // Longitude of location
   float latitude;  // Latitude of location
-  float tz_offset; // Timezone offset
   int   elevation; // Altitude above sea level
 } location_t;
 

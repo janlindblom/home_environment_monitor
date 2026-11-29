@@ -100,7 +100,6 @@ void load_configuration() {
   JsonObject location        = doc["location"];
   _config.location.latitude  = location["latitude"];
   _config.location.longitude = location["longitude"];
-  _config.location.tz_offset = location["tz_offset"];
   _config.location.elevation = location["elevation"];
 
   uint8_t device_number = 0;

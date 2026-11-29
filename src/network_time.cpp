@@ -127,6 +127,26 @@ void print_time() {
 }
 
 /**
+ * Current offset from UTC in hours, with the configured zone's DST rules
+ * applied. localtime_r() already knows the zone (set up by
+ * configure_network_time()), so the difference between the local and the UTC
+ * wall-clock readings of the same instant is the offset. Comparing the days of
+ * year keeps month and year boundaries from wrapping the hour arithmetic.
+ */
+static double local_utc_offset_hours(time_t now) {
+  struct tm local, gmt;
+  localtime_r(&now, &local);
+  gmtime_r(&now, &gmt);
+  int day_diff = local.tm_yday - gmt.tm_yday;
+  if (day_diff > 1) {
+    day_diff = -1; // local calendar is still on last year
+  } else if (day_diff < -1) {
+    day_diff = 1; // UTC calendar is still on last year
+  }
+  return (day_diff * 86400L + (local.tm_hour - gmt.tm_hour) * 3600L + (local.tm_min - gmt.tm_min) * 60L) / 3600.0;
+}
+
+/**
  * Configure the SunSet library with current date and location.
  */
 void configure_sunset() {
@@ -143,12 +163,14 @@ void configure_sunset() {
        (last_configured.tm_mday != gmt.tm_mday))) {
     Serial.print(F("SunSet Library setting current date:"));
     Serial.printf("%d, %d, %d\n", gmt.tm_year + 1900, gmt.tm_mon + 1, gmt.tm_mday);
+    // Take the UTC offset from the configured zone rather than a second config
+    // value, so DST changes are followed automatically.
+    double tz_offset = local_utc_offset_hours(now);
     Serial.print(F("SunSet Library setting location:"));
-    Serial.printf("%.4f, %.4f, %.1f\n", configuration.location.latitude, configuration.location.longitude,
-                  configuration.location.tz_offset);
+    Serial.printf("%.4f, %.4f, UTC%+.1f\n", configuration.location.latitude, configuration.location.longitude,
+                  tz_offset);
     _sun.setCurrentDate(gmt.tm_year + 1900, gmt.tm_mon + 1, gmt.tm_mday);
-    _sun.setPosition(configuration.location.latitude, configuration.location.longitude,
-                     configuration.location.tz_offset);
+    _sun.setPosition(configuration.location.latitude, configuration.location.longitude, tz_offset);
     _sunset_configured_time = now;
   }
 }
