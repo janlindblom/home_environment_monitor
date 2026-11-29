@@ -22,7 +22,9 @@
 #include "network_time.h"
 #include "ruuvi.h"
 
-const uint16_t signal_strength[5] PROGMEM = {57890, 57889, 57888, 57888, 57887};
+// One icon per WiFiSignal rating, indexed by the enum. There is no dedicated
+// glyph for UNUSABLE, so it shares the weakest-bars icon with BAD.
+const uint16_t signal_strength[6] PROGMEM = {57890, 57889, 57888, 57888, 57887, 57887};
 
 bool _wifi_ap_configured    = false;
 bool _network_connected     = false;
@@ -42,19 +44,19 @@ WiFiMulti multi;
  * system.
  */
 void control_wireless() {
-  if (!_network_connected && !network_time_set()) {
+  // network_time_ready() is true once the clock is set or once waiting for NTP
+  // was given up, so an unreachable NTP server cannot keep the device stuck in
+  // the WiFi phase forever.
+  if (!_network_connected && !network_time_ready()) {
     Serial.println(F("No network connection, trying to connect."));
     connect_network();
-  } else if (_network_connected && !network_time_set()) {
+  } else if (_network_connected && !network_time_ready()) {
     configure_network_time();
-  } else if (network_time_set() && _network_connected &&
-             !_bluetooth_configured) {
+  } else if (network_time_ready() && _network_connected && !_bluetooth_configured) {
     Serial.println(F("Disabling WiFi to configure Bluetooth..."));
     disconnect_network();
-  } else if (!_network_connected && network_time_set() &&
-             !_bluetooth_configured) {
-    Serial.println(
-        F("Time is set and network disconnected, setting up Bluetooth..."));
+  } else if (!_network_connected && network_time_ready() && !_bluetooth_configured) {
+    Serial.println(F("Time is set and network disconnected, setting up Bluetooth..."));
     configure_bluetooth();
   }
 }
@@ -70,7 +72,7 @@ void connect_network() {
   }
 
   _network_setup_running = true;
-  Config configuration   = get_config();
+  const Config& configuration = get_config();
 
   WiFi.setHostname("envmon");
 
@@ -134,7 +136,7 @@ uint8_t wifi_signal_rating(int rssi) {
  * Show the current WiFi status on the OLED.
  */
 void print_wifi_status() {
-  U8G2 u8g2 = get_display();
+  U8G2& u8g2 = get_display();
   if (_network_connected) {
     u8g2.setFont(u8g2_font_siji_t_6x10);
     uint16_t signal_icon = signal_strength[wifi_signal_rating(WiFi.RSSI())];
@@ -191,7 +193,7 @@ void configure_bluetooth() {
  */
 void print_bluetooth_status() {
   if (_bluetooth_scanning && !_network_connected) {
-    U8G2 u8g2 = get_display();
+    U8G2& u8g2 = get_display();
     u8g2.setFont(u8g2_font_siji_t_6x10);
     u8g2.drawGlyph(u8g2.getDisplayWidth() - u8g2.getMaxCharWidth() - 1,
                    u8g2.getDisplayHeight() - 1, 57355);
@@ -237,8 +239,12 @@ void ble_stop_scanning() {
  * discovered during BLE device scan.
  */
 void advertisementCallback(BLEAdvertisement* adv) {
-  char adv_addr[strlen(adv->getBdAddr()->getAddressString())];
-  strcpy(adv_addr, adv->getBdAddr()->getAddressString());
+  // BD_ADDR::getAddressString() hands back a pointer into a shared static buffer
+  // (BTstack's bd_addr_to_str), so the sender address has to be copied before it
+  // is compared with the configured addresses further down. A BD_ADDR string is
+  // always 17 characters ("XX:XX:XX:XX:XX:XX"), so a fixed buffer is enough.
+  char adv_addr[18];
+  snprintf(adv_addr, sizeof(adv_addr), "%s", adv->getBdAddr()->getAddressString());
   if (adv->isIBeacon()) {
     Serial.print("iBeacon found ");
     Serial.print(adv->getBdAddr()->getAddressString());
@@ -257,23 +263,28 @@ void advertisementCallback(BLEAdvertisement* adv) {
       return;
     }
 
-    for (size_t i = 0; i < get_config().ruuvi.devices.size(); i++) {
-      if (!strcmp(adv_addr,
-                  get_config().ruuvi.devices[i].addr.getAddressString())) {
+    // One lookup instead of a full Config copy per loop iteration and per use.
+    const Config& configuration = get_config();
+    for (size_t i = 0; i < configuration.ruuvi.devices.size(); i++) {
+      // BD_ADDR's getters in BTstackLib are not const, so compare via a copy.
+      BD_ADDR device_addr = configuration.ruuvi.devices[i].addr;
+      if (!strcmp(adv_addr, device_addr.getAddressString())) {
         uint8_t data[LE_ADVERTISING_DATA_SIZE];
         memcpy(data, adv->getAdvData(), LE_ADVERTISING_DATA_SIZE);
         if ((data[0] != 0x11) && ((data[3] == 0x1B) && (data[4] == 0xFF) &&
                                   (data[5] == 0x99) && (data[6] == 0x04))) {
           time_t       now   = time(nullptr);
           ruuvi_data_t rdata = make_ruuvi_data(data);
+          // Remember when the sensor was last heard from (used to leave silent
+          // sensors out of the averages), but only log and run the forecast at
+          // most every six minutes per sensor.
+          bool log_reading = (ruuvi_reading_times()[i] == 0) || (difftime(now, ruuvi_reading_times()[i]) >= 360.0f);
           store_ruuvi_reading(i, rdata);
-          if ((ruuvi_reading_times()[i] == 0) ||
-              difftime(now, ruuvi_reading_times()[i]) >= 360.0f) {
-            Serial.println(
-                F("Six minutes since last logged reading, saving..."));
-            store_ruuvi_reading_time(i, now);
+          store_ruuvi_reading_time(i, now);
+          if (log_reading) {
+            Serial.println(F("Saving reading..."));
             Serial.print(F("Logging Ruuvi device: "));
-            Serial.println(get_config().ruuvi.devices[i].name.c_str());
+            Serial.println(configuration.ruuvi.devices[i].name.c_str());
             Serial.print(F("Current pressure trend: "));
             Serial.println(pressure_trend());
             Serial.print(F("Zambretti trend: "));

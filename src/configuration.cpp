@@ -41,30 +41,43 @@ void load_config_file() {
   if (is_filesystem_safe()) {
     Serial.println(F("Reading configuration..."));
     load_configuration();
-    Serial.println(F("Configuration loaded."));
+    if (configured()) {
+      Serial.println(F("Configuration loaded."));
+    }
   }
 }
 
-Config get_config() {
+const Config& get_config() {
   return _config;
 }
 
 void load_configuration() {
   StaticJsonDocument<2048> doc;
-  noInterrupts();
   File config_file = LittleFS.open(json_config, "r");
+  if (!config_file) {
+    Serial.println(F("Could not open config.json, using default configuration"));
+    _configuration_loaded = false;
+    _configured           = false;
+    return;
+  }
 
   DeserializationError error = deserializeJson(doc, config_file);
   config_file.close();
-  interrupts();
 
   if (error) {
-    Serial.println(F("Failed to read file, using default configuration"));
+    Serial.print(F("Failed to parse config.json, using default configuration: "));
     Serial.println(error.c_str());
+    if (error == DeserializationError::NoMemory) {
+      Serial.println(F("config.json does not fit in the JSON document buffer."));
+    }
     _configuration_loaded = false;
-  } else {
-    _configuration_loaded = true;
+    _configured           = false;
+    return;
   }
+
+  // Start from an empty configuration so that loading again never accumulates
+  // devices or leaves stale values behind.
+  _config = Config();
 
   for (JsonPair network : doc["networks"].as<JsonObject>()) {
     const char* network_key = network.key().c_str(); // "primary", "secondary"
@@ -87,7 +100,6 @@ void load_configuration() {
   JsonObject location        = doc["location"];
   _config.location.latitude  = location["latitude"];
   _config.location.longitude = location["longitude"];
-  _config.location.tz_offset = location["tz_offset"];
   _config.location.elevation = location["elevation"];
 
   uint8_t device_number = 0;
@@ -111,11 +123,8 @@ void load_configuration() {
   _config.ruuvi.devices.shrink_to_fit();
   _config.ruuvi.count = device_number;
 
-  if (error) {
-    _configured = false;
-  } else {
-    _configured = true;
-  }
+  _configuration_loaded = true;
+  _configured           = true;
 }
 
 bool configured() {
