@@ -55,7 +55,9 @@ void process_pressure() {
     const std::vector<ruuvi_data_t>& readings           = ruuvi_readings();
     uint8_t                          number_of_readings = 0;
     uint32_t                         pressure_sum       = 0;
-    uint32_t                         temperature_sum    = 0;
+    // Temperatures are signed; accumulating them in an unsigned integer turns
+    // every sub-zero reading into 0 (the conversion is undefined behaviour).
+    float temperature_sum = 0.0f;
     for (uint8_t i = 0; i < configuration.ruuvi.count; i++) {
       if (outdoor_sensors[i]) {
         pressure_sum += readings[i].pressure;
@@ -65,9 +67,7 @@ void process_pressure() {
     }
     _average_pressure =
         pressure_sum / (number_of_readings >= 1 ? number_of_readings : 1);
-    _average_temperature =
-        temperature_sum /
-        ((number_of_readings >= 1 ? number_of_readings : 1) * 1.0f);
+    _average_temperature = temperature_sum / (number_of_readings >= 1 ? number_of_readings : 1);
     if (_average_pressure > 0) {
       pressure_trend_data[0] = pressure_trend_data[1];
       float slp              = pressure_to_slp(pa_to_mb(_average_pressure),
