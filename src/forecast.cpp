@@ -57,6 +57,19 @@ const zambretti_forecast_t forecast[32] PROGMEM = {{'A', forecast_strings[0]},
                                                    {'Y', "Stormy, possibly improving"},
                                                    {'Z', forecast_strings[3]}};
 
+// Z values (forecast[] index + 1) covered by each trend's section of the table:
+// falling 1-9, steady 10-19, rising 20-32.
+enum {
+  Z_FALLING_MIN = 1,
+  Z_FALLING_MAX = 9,
+  Z_STEADY_MIN  = 10,
+  Z_STEADY_MAX  = 19,
+  Z_RISING_MIN  = 20,
+  Z_RISING_MAX  = 32,
+};
+
+static_assert(Z_RISING_MAX == sizeof(forecast) / sizeof(forecast[0]), "forecast[] must end with the rising section");
+
 enum icon_name {
   CLOUDY = 0,
   STORMY,
@@ -158,8 +171,10 @@ bool day() {
  */
 zambretti_forecast_t get_forecast() {
   const Config& configuration = get_config();
-  int    z             = 1;
-  int    trend         = current_trend(pressure_trend()).baro_trend;
+  int           z             = 1;
+  int           z_min         = Z_STEADY_MIN;
+  int           z_max         = Z_STEADY_MAX;
+  int           trend         = current_trend(pressure_trend()).baro_trend;
   int    pressure =
       int(pressure_to_slp(pa_to_mb(average_pressure()), configuration.location.elevation, average_temperature()));
 
@@ -167,23 +182,30 @@ zambretti_forecast_t get_forecast() {
     // For a rising barometer Z = 179-P*0.16
     z = int(179 - (20 * pressure) / 129);
     z -= summer(); // Subtract one if it's summer
+    z_min = Z_RISING_MIN;
+    z_max = Z_RISING_MAX;
   } else if (trend < 0) {
     // For a falling barometer Z = 130-P*0.12
     z = int(130 - (10 * pressure) / 81);
     z -= !summer(); // Subtract one if it's winter
+    z_min = Z_FALLING_MIN;
+    z_max = Z_FALLING_MAX;
   } else {
     // For a steady barometer Z = 147-P*0.13
     z = int(147 - (50 * pressure) / 376);
   }
 
-  // Make sure we're not out of bounds.
-  if (z >= sizeof(forecast) / sizeof(zambretti_forecast_t)) {
-    z -= 1;
-  } else if (z < 0) {
-    z += 1;
+  // Each trend owns one section of the forecast table. At extreme pressures
+  // (and before the first reading, when pressure is 0) the raw Z can leave its
+  // section or the table entirely, and the seasonal adjustment can push it
+  // across a section boundary, so pin it to the section it belongs to.
+  if (z < z_min) {
+    z = z_min;
+  } else if (z > z_max) {
+    z = z_max;
   }
 
-  // Since calculated Z will be >= 1, subtract 1 to use it as array index.
+  // Z is the table index + 1.
   return forecast[z - 1];
 }
 
@@ -192,6 +214,11 @@ zambretti_forecast_t get_forecast() {
  * little icon between the wireless indicators and the sunrise/sunset times.
  */
 void print_forecast_icon() {
+  // Nothing to forecast until the first pressure reading has been logged.
+  if (average_pressure() <= 0) {
+    return;
+  }
+
   zambretti_forecast_t forecast = get_forecast();
   U8G2&                u8g2     = get_display();
 
