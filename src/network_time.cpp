@@ -81,9 +81,8 @@ void configure_network_time() {
  */
 void print_time() {
   if (_network_time_set) {
-    Config    configuration = get_config();
-    U8G2      u8g2          = get_display();
-    time_t    now           = time(nullptr);
+    U8G2&     u8g2 = get_display();
+    time_t    now  = time(nullptr);
     struct tm local;
     localtime_r(&now, &local);
 
@@ -129,10 +128,10 @@ void print_time() {
  * Configure the SunSet library with current date and location.
  */
 void configure_sunset() {
-  Config    configuration = get_config();
-  time_t    now           = time(nullptr);
-  struct tm gmt;
-  struct tm last_configured;
+  const Config& configuration = get_config();
+  time_t        now           = time(nullptr);
+  struct tm     gmt;
+  struct tm     last_configured;
   gmtime_r(&now, &gmt);
   gmtime_r(&_sunset_configured_time, &last_configured);
   if ((_sunset_configured_time < 57600) ||
@@ -150,7 +149,7 @@ void configure_sunset() {
   }
 }
 
-SunSet sun() {
+SunSet& sun() {
   return _sun;
 }
 

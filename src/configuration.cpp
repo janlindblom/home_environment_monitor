@@ -45,7 +45,7 @@ void load_config_file() {
   }
 }
 
-Config get_config() {
+const Config& get_config() {
   return _config;
 }
 

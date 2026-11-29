@@ -65,7 +65,7 @@ void control_backlight() {
   if ((millis() - light_timer) < 1000) {
     return;
   }
-  U8G2 u8g2 = get_display();
+  U8G2& u8g2 = get_display();
   if (backlight_on) {
     u8g2.setPowerSave(0);
   } else if (!backlight_on && ((millis() - powersave_timer) >= 20000)) {

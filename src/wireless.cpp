@@ -70,7 +70,7 @@ void connect_network() {
   }
 
   _network_setup_running = true;
-  Config configuration   = get_config();
+  const Config& configuration = get_config();
 
   WiFi.setHostname("envmon");
 
@@ -134,7 +134,7 @@ uint8_t wifi_signal_rating(int rssi) {
  * Show the current WiFi status on the OLED.
  */
 void print_wifi_status() {
-  U8G2 u8g2 = get_display();
+  U8G2& u8g2 = get_display();
   if (_network_connected) {
     u8g2.setFont(u8g2_font_siji_t_6x10);
     uint16_t signal_icon = signal_strength[wifi_signal_rating(WiFi.RSSI())];
@@ -191,7 +191,7 @@ void configure_bluetooth() {
  */
 void print_bluetooth_status() {
   if (_bluetooth_scanning && !_network_connected) {
-    U8G2 u8g2 = get_display();
+    U8G2& u8g2 = get_display();
     u8g2.setFont(u8g2_font_siji_t_6x10);
     u8g2.drawGlyph(u8g2.getDisplayWidth() - u8g2.getMaxCharWidth() - 1,
                    u8g2.getDisplayHeight() - 1, 57355);
@@ -261,9 +261,12 @@ void advertisementCallback(BLEAdvertisement* adv) {
       return;
     }
 
-    for (size_t i = 0; i < get_config().ruuvi.devices.size(); i++) {
-      if (!strcmp(adv_addr,
-                  get_config().ruuvi.devices[i].addr.getAddressString())) {
+    // One lookup instead of a full Config copy per loop iteration and per use.
+    const Config& configuration = get_config();
+    for (size_t i = 0; i < configuration.ruuvi.devices.size(); i++) {
+      // BD_ADDR's getters in BTstackLib are not const, so compare via a copy.
+      BD_ADDR device_addr = configuration.ruuvi.devices[i].addr;
+      if (!strcmp(adv_addr, device_addr.getAddressString())) {
         uint8_t data[LE_ADVERTISING_DATA_SIZE];
         memcpy(data, adv->getAdvData(), LE_ADVERTISING_DATA_SIZE);
         if ((data[0] != 0x11) && ((data[3] == 0x1B) && (data[4] == 0xFF) &&
@@ -277,7 +280,7 @@ void advertisementCallback(BLEAdvertisement* adv) {
                 F("Six minutes since last logged reading, saving..."));
             store_ruuvi_reading_time(i, now);
             Serial.print(F("Logging Ruuvi device: "));
-            Serial.println(get_config().ruuvi.devices[i].name.c_str());
+            Serial.println(configuration.ruuvi.devices[i].name.c_str());
             Serial.print(F("Current pressure trend: "));
             Serial.println(pressure_trend());
             Serial.print(F("Zambretti trend: "));

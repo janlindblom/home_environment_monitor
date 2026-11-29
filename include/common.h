@@ -25,4 +25,4 @@
 #endif
 
 bool is_filesystem_safe();
-U8G2 get_display();
+U8G2& get_display();

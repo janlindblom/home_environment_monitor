@@ -44,19 +44,21 @@ void process_pressure() {
   if (!configured()) {
     return;
   }
-  Config configuration = get_config();
-  float  timediff      = difftime(time(nullptr), last_pressure);
+  const Config& configuration = get_config();
+  float         timediff      = difftime(time(nullptr), last_pressure);
 
   if ((timediff >= 10800.0f) ||
       ((timediff >= 60.0f) &&
        ((pressure_trend_data[0] == 0.0) || (pressure_trend_data[1] == 0.0)))) {
-    uint8_t  number_of_readings = 0;
-    uint32_t pressure_sum       = 0;
-    uint32_t temperature_sum    = 0;
+    const std::vector<uint8_t>&      outdoor_sensors    = ruuvi_outdoor_sensor();
+    const std::vector<ruuvi_data_t>& readings           = ruuvi_readings();
+    uint8_t                          number_of_readings = 0;
+    uint32_t                         pressure_sum       = 0;
+    uint32_t                         temperature_sum    = 0;
     for (uint8_t i = 0; i < configuration.ruuvi.count; i++) {
-      if (ruuvi_outdoor_sensor()[i]) {
-        pressure_sum += ruuvi_readings()[i].pressure;
-        temperature_sum += ruuvi_readings()[i].temperature;
+      if (outdoor_sensors[i]) {
+        pressure_sum += readings[i].pressure;
+        temperature_sum += readings[i].temperature;
         number_of_readings++;
       }
     }
@@ -102,7 +104,12 @@ void log_current_temperature(float temperature, bool location_outdoor = false) {
 }
 
 void print_climate() {
-  U8G2    u8g2    = get_display();
+  U8G2& u8g2 = get_display();
+
+  const Config&                    configuration   = get_config();
+  const std::vector<uint8_t>&      outdoor_sensors = ruuvi_outdoor_sensor();
+  const std::vector<ruuvi_data_t>& readings        = ruuvi_readings();
+
   uint8_t yoffset = 1;
   u8g2.setFont(u8g2_font_helvR08_tf);
   yoffset += u8g2.getMaxCharHeight();
@@ -110,14 +117,14 @@ void print_climate() {
   float   humidity_readings[]    = {0.0, 0.0};
   uint8_t number_of_readings[]   = {0, 0};
 
-  for (uint8_t i = 0; i < get_config().ruuvi.devices.size(); i++) {
-    if (ruuvi_outdoor_sensor()[i]) {
-      temperature_readings[1] += ruuvi_readings()[i].temperature;
-      humidity_readings[1] += ruuvi_readings()[i].humidity;
+  for (uint8_t i = 0; i < configuration.ruuvi.devices.size(); i++) {
+    if (outdoor_sensors[i]) {
+      temperature_readings[1] += readings[i].temperature;
+      humidity_readings[1] += readings[i].humidity;
       number_of_readings[1]++;
     } else {
-      temperature_readings[0] += ruuvi_readings()[i].temperature;
-      humidity_readings[0] += ruuvi_readings()[i].humidity;
+      temperature_readings[0] += readings[i].temperature;
+      humidity_readings[0] += readings[i].humidity;
       number_of_readings[0]++;
     }
   }

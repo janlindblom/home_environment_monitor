@@ -159,6 +159,6 @@ bool is_filesystem_safe() {
   return _filesystem_safe;
 }
 
-U8G2 get_display() {
+U8G2& get_display() {
   return u8g2;
 }

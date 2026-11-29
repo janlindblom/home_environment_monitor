@@ -24,8 +24,8 @@ std::vector<time_t>       _ruuvi_reading_time;
 bool _ruuvi_devices_configured = false;
 
 void setup_ruuvi_devices() {
-  Config configuration      = get_config();
-  _ruuvi_devices_configured = false;
+  const Config& configuration = get_config();
+  _ruuvi_devices_configured   = false;
   if (configured()) {
     size_t devices = configuration.ruuvi.devices.size();
 
@@ -69,11 +69,11 @@ bool ruuvi_devices_configured() {
   return _ruuvi_devices_configured;
 }
 
-std::vector<uint8_t> ruuvi_outdoor_sensor() {
+const std::vector<uint8_t>& ruuvi_outdoor_sensor() {
   return _ruuvi_outdoor_sensor;
 }
 
-std::vector<ruuvi_data_t> ruuvi_readings() {
+const std::vector<ruuvi_data_t>& ruuvi_readings() {
   return _ruuvi_readings;
 }
 
@@ -81,7 +81,7 @@ void store_ruuvi_reading(uint8_t i, ruuvi_data_t rdata) {
   _ruuvi_readings[i] = rdata;
 }
 
-std::vector<time_t> ruuvi_reading_times() {
+const std::vector<time_t>& ruuvi_reading_times() {
   return _ruuvi_reading_time;
 }
 

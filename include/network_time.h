@@ -22,4 +22,4 @@ bool   network_time_set();
 bool   network_time_received();
 void   print_time();
 void   configure_sunset();
-SunSet sun();
+SunSet& sun();

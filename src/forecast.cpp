@@ -157,7 +157,7 @@ bool day() {
  * Get a forecast based on the Zambretti algorithm.
  */
 zambretti_forecast_t get_forecast() {
-  Config configuration = get_config();
+  const Config& configuration = get_config();
   int    z             = 1;
   int    trend         = current_trend(pressure_trend()).baro_trend;
   int    pressure =
@@ -193,7 +193,7 @@ zambretti_forecast_t get_forecast() {
  */
 void print_forecast_icon() {
   zambretti_forecast_t forecast = get_forecast();
-  U8G2                 u8g2     = get_display();
+  U8G2&                u8g2     = get_display();
 
   u8g2.setFont(u8g2_font_waffle_t_all);
   u8g2.drawGlyph(u8g2.getDisplayWidth() - (2 * u8g2.getMaxCharWidth()) - 1, u8g2.getDisplayHeight() - 1,
