@@ -7,6 +7,7 @@
 
 #include <Arduino.h>
 #include <U8g2lib.h>
+#include <stdio.h>
 #include <time.h>
 
 #include <vector>
@@ -132,8 +133,11 @@ void print_climate() {
   for (uint8_t i = 0; i < 2; i++) {
     u8g2.setFont(font_segments_12x17);
     yoffset += u8g2.getMaxCharHeight() + 2;
-    char    temperature_string[8];
-    char    humidity_string[6];
+    // "-12.3°C" is 8 characters + NUL with '°' taking two bytes in UTF-8, so
+    // leave room for sign and two-digit values; snprintf() truncates rather than
+    // overflowing.
+    char    temperature_string[12];
+    char    humidity_string[8];
     uint8_t xoffset = 0;
     float   average_temperature =
         temperature_readings[i] /
@@ -141,8 +145,8 @@ void print_climate() {
     float average_humidity =
         humidity_readings[i] /
         ((number_of_readings[i] > 0 ? number_of_readings[i] : 1) * 1.0f);
-    sprintf(temperature_string, "%2.1f°C", average_temperature);
-    sprintf(humidity_string, "%3d%c", int(average_humidity), '%');
+    snprintf(temperature_string, sizeof(temperature_string), "%2.1f°C", average_temperature);
+    snprintf(humidity_string, sizeof(humidity_string), "%3d%c", int(average_humidity), '%');
 
     u8g2.setFont((i == 0 ? u8g2_font_open_iconic_embedded_2x_t
                          : u8g2_font_open_iconic_thing_2x_t));

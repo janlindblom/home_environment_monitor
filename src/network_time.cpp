@@ -7,6 +7,7 @@
 
 #include <U8g2lib.h>
 #include <WiFi.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sunset.h>
 #include <sys/time.h>
@@ -76,8 +77,6 @@ void configure_network_time() {
 
 /**
  * Display the time on the OLED.
- *
- * \param configuration the parsed config file
  */
 void print_time() {
   if (_network_time_set) {
@@ -86,10 +85,13 @@ void print_time() {
     struct tm local;
     localtime_r(&now, &local);
 
-    char sunrise_string[6];
-    char sunset_string[7];
-    char time_string[5];
-    char date_string[strlen(weekdays[local.tm_wday]) + strlen(months[local.tm_mon]) + (local.tm_mday > 9 ? 2 : 1) + 5];
+    // Fixed-size buffers with room to spare for "<weekday> <day> <month> <year>"
+    // (the weekday strings are UTF-8, so 'å', 'ö' etc. take two bytes) and for
+    // "HH:MM ". snprintf() truncates instead of running off the end.
+    char    sunrise_string[12];
+    char    sunset_string[12];
+    char    time_string[8];
+    char    date_string[32];
     uint8_t sunrise_str_offset = 0;
 
     configure_sunset();
@@ -97,11 +99,11 @@ void print_time() {
     int sunset  = static_cast<int>(_sun.calcSunset());
 
     u8g2.setFont(u8g2_font_helvR08_tf);
-    sprintf(date_string, "%s %d %s %4d", weekdays[local.tm_wday], local.tm_mday, months[local.tm_mon],
-            (local.tm_year + 1900));
+    snprintf(date_string, sizeof(date_string), "%s %d %s %4d", weekdays[local.tm_wday], local.tm_mday,
+             months[local.tm_mon], (local.tm_year + 1900));
     u8g2.drawUTF8(0, u8g2.getMaxCharHeight(), date_string);
     u8g2.setFont(u8g2_font_helvB08_tf);
-    sprintf(time_string, "%02d:%02d", local.tm_hour, local.tm_min);
+    snprintf(time_string, sizeof(time_string), "%02d:%02d", local.tm_hour, local.tm_min);
     u8g2.drawStr((u8g2.getDisplayWidth() - u8g2.getStrWidth(time_string)), u8g2.getMaxCharHeight(), time_string);
 
     u8g2.setFont(u8g2_font_open_iconic_weather_1x_t);
@@ -110,7 +112,7 @@ void print_time() {
     sunrise_str_offset += u8g2.getMaxCharWidth();
 
     u8g2.setFont(u8g2_font_helvR08_tf);
-    sprintf(sunrise_string, "%02d:%02d ", (sunrise / 60) % 24, (sunrise % 60));
+    snprintf(sunrise_string, sizeof(sunrise_string), "%02d:%02d ", (sunrise / 60) % 24, (sunrise % 60));
     u8g2.drawStr(sunrise_str_offset, u8g2.getDisplayHeight() - 1, sunrise_string);
     sunrise_str_offset += u8g2.getStrWidth(sunrise_string);
     u8g2.setFont(u8g2_font_open_iconic_weather_1x_t);
@@ -119,7 +121,7 @@ void print_time() {
     sunrise_str_offset += u8g2.getMaxCharWidth();
 
     u8g2.setFont(u8g2_font_helvR08_tf);
-    sprintf(sunset_string, "%02d:%02d", (sunset / 60) % 24, (sunset % 60));
+    snprintf(sunset_string, sizeof(sunset_string), "%02d:%02d", (sunset / 60) % 24, (sunset % 60));
     u8g2.drawStr(sunrise_str_offset, u8g2.getDisplayHeight() - 1, sunset_string);
   }
 }
