@@ -22,7 +22,9 @@
 #include "network_time.h"
 #include "ruuvi.h"
 
-const uint16_t signal_strength[5] PROGMEM = {57890, 57889, 57888, 57888, 57887};
+// One icon per WiFiSignal rating, indexed by the enum. There is no dedicated
+// glyph for UNUSABLE, so it shares the weakest-bars icon with BAD.
+const uint16_t signal_strength[6] PROGMEM = {57890, 57889, 57888, 57888, 57887, 57887};
 
 bool _wifi_ap_configured    = false;
 bool _network_connected     = false;
